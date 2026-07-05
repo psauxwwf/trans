@@ -41,34 +41,6 @@ func main() {
 		target string
 	)
 
-	translate := &cobra.Command{
-		Use:     "translate [text]",
-		Aliases: []string{"t"},
-		Short:   "Translate input from stdin or argument",
-		Long:    "Translate input from stdin or from the last positional argument to the target language using Google Translate API.",
-		Example: `  # Translate a string passed as an argument
-  trans translate -t ru "Hello, world"
-
-  # The same, but using the command alias
-  trans t -t en "Привет, мир"
-
-  # Translate text from stdin (source language is detected automatically)
-  echo "How are you?" | trans translate -t ru
-
-  # Translate with stderr
-  task build 2>&1 | trans t
-
-  # Explicitly specify source and target languages (short flags)
-  trans translate -s en -t de "Good morning"
-
-  # Explicitly specify source and target languages (long flags)
-  trans translate --source en --target de "Good morning"`,
-		RunE: translate(&target, &source),
-	}
-
-	translate.Flags().StringVarP(&source, "source", "s", "auto", "Source language")
-	translate.Flags().StringVarP(&target, "target", "t", "ru", "Target language")
-
 	list := &cobra.Command{
 		Use:     "list",
 		Aliases: []string{"l"},
@@ -88,19 +60,79 @@ func main() {
 	}
 
 	cmd := &cobra.Command{
-		Use:   "trans",
+		Use:   "trans [text]",
 		Short: "Google Translate CLI",
-		RunE: func(c *cobra.Command, args []string) error {
-			return c.Help()
+		Long:  "Translate input from stdin or from the last positional argument to the target language using Google Translate API.",
+		CompletionOptions: cobra.CompletionOptions{
+			DisableDefaultCmd: true,
 		},
+		Example: `  # Translate a string passed as an argument
+  trans -t ru "Hello, world"
+
+  # Translate text from stdin (source language is detected automatically)
+  echo "How are you?" | trans -t ru
+
+  # Translate with stderr
+  task build 2>&1 | trans
+
+  # Explicitly specify source and target languages (short flags)
+  trans -s en -t de "Good morning"
+
+  # Explicitly specify source and target languages (long flags)
+  trans --source en --target de "Good morning"
+
+  # Show all available languages
+  trans list`,
+		RunE: translate(&target, &source),
 	}
 
-	cmd.AddCommand(translate)
-	cmd.AddCommand(list)
+	cmd.Flags().StringVarP(&source, "source", "s", "auto", "Source language")
+	cmd.Flags().StringVarP(&target, "target", "t", "ru", "Target language")
 
-	if err := fang.Execute(context.Background(), cmd); err != nil {
+	cmd.SetHelpCommand(&cobra.Command{Hidden: true})
+	cmd.AddCommand(list)
+	cmd.SetArgs(normalizeArgs(os.Args[1:]))
+
+	if err := fang.Execute(context.Background(), cmd, fang.WithoutVersion()); err != nil {
 		os.Exit(1)
 	}
+}
+
+func normalizeArgs(args []string) []string {
+	knownCommands := map[string]struct{}{
+		"l":    {},
+		"list": {},
+	}
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+
+		switch {
+		case arg == "--":
+			return args
+		case arg == "-s" || arg == "--source" || arg == "-t" || arg == "--target":
+			i++
+		case strings.HasPrefix(arg, "--source=") ||
+			strings.HasPrefix(arg, "--target=") ||
+			strings.HasPrefix(arg, "-s=") ||
+			strings.HasPrefix(arg, "-t=") ||
+			strings.HasPrefix(arg, "-"):
+			continue
+		default:
+			if i == 0 {
+				if _, ok := knownCommands[arg]; ok {
+					return args
+				}
+			}
+
+			normalized := append([]string{}, args[:i]...)
+			normalized = append(normalized, "--")
+			normalized = append(normalized, args[i:]...)
+			return normalized
+		}
+	}
+
+	return args
 }
 
 func readInput(args []string) (string, error) {

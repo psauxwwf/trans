@@ -15,29 +15,24 @@ Under the hood it uses the unofficial HTTP endpoint `https://translate.googleapi
 ## Command overview
 
 ```bash
-trans [command] [--flags]
+trans [text] [--flags]
 ```
 
 Available commands:
 
-- `translate` (`t`) — translate text from an argument or stdin;
-- `list` (`l`) — list available languages;
-- `help` — show help for commands;
-- `completion` — generate a shell completion script.
+- `trans` — translate text from an argument or stdin;
+- `list` (`l`) — list available languages.
 
 Global flags (provided by `cobra` / `fang`):
 
-- `-h`, `--help` — help for a command;
-- `-v`, `--version` — show `trans` version.
+- `-h`, `--help` — help for a command.
 
 ## Translating text
 
 Command syntax:
 
 ```bash
-trans translate [text] [--flags]
-# or shorter
-trans t [text] [--flags]
+trans [text] [--flags]
 ```
 
 Defaults:
@@ -50,31 +45,29 @@ Defaults:
 Translate a string passed as an argument:
 
 ```bash
-trans translate -t ru "Hello, world"
-# same using the alias
-trans t -t ru "Hello, world"
+trans -t ru "Hello, world"
 ```
 
 Explicitly set source and target languages:
 
 ```bash
 # short flags
-trans translate -s en -t de "Good morning"
+trans -s en -t de "Good morning"
 
 # long flags
-trans translate --source en --target de "Good morning"
+trans --source en --target de "Good morning"
 ```
 
 Translate text from stdin (source language is auto‑detected):
 
 ```bash
-echo "How are you?" | trans translate -t ru
+echo "How are you?" | trans -t ru
 ```
 
 Or with stderr too
 
 ```bash
-task build 2>&1 | trans t
+task build 2>&1 | trans
 ```
 
 If you do not provide the `[text]` argument and there is no data in stdin, the command returns an error: `no input text provided`.
