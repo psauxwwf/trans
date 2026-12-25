@@ -25,7 +25,8 @@ Available commands:
 
 Global flags (provided by `cobra` / `fang`):
 
-- `-h`, `--help` — help for a command.
+- `-h`, `--help` — help for a command;
+- `-v`, `--version` — print the binary version and commit.
 
 ## Translating text
 
@@ -71,6 +72,33 @@ task build 2>&1 | trans
 ```
 
 If you do not provide the `[text]` argument and there is no data in stdin, the command returns an error: `no input text provided`.
+
+## Development
+
+Requirements:
+
+- Go 1.25.5 (matches `go.mod`);
+- [Task](https://taskfile.dev) 3;
+- `binutils` (`strip`, `objcopy`) for static binary builds;
+- `gh` with GitHub authentication for `task release`.
+
+Common tasks (all defined in `Taskfile.yml`):
+
+```bash
+# Build the static Linux amd64 binary into bin/trans
+task build
+
+# Run static analysis and tests, including the race detector
+task test
+
+# Run only go vet, go fmt, and go fix
+task check
+
+# Build, archive, and publish a GitHub release
+task release VERSION=v1.2.3
+```
+
+The app does not read configuration files, environment variables, or store data; no secrets are required.
 
 ## Listing languages
 

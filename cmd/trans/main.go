@@ -1,3 +1,5 @@
+// Command trans translates text from an argument or standard input using Google
+// Translate.
 package main
 
 import (
@@ -5,61 +7,53 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
+	"time"
+
+	"charm.land/fang/v2"
+	"github.com/spf13/cobra"
 
 	"trans/internal/trans"
-
-	"github.com/charmbracelet/fang"
-	"github.com/spf13/cobra"
 )
 
-func translate(target, source *string) func(*cobra.Command, []string) error {
-	return func(cmd *cobra.Command, args []string) error {
-		text, err := readInput(args)
-		if err != nil {
-			return errors.Join(
-				cmd.Help(),
-				err,
-			)
-		}
-		_, translations, err :=
-			trans.
-				New(*target).
-				Translate(text, *source)
-		if err != nil {
-			return fmt.Errorf("translate error: %w", err)
-		}
-		cmd.Println(strings.Join(translations, " "))
-		return nil
+var (
+	version = "dev"
+	commit  = "none"
+)
+
+type config struct {
+	source string
+	target string
+}
+
+type translator interface {
+	Translate(ctx context.Context, text string, source ...string) (string, []string, error)
+}
+
+var errNoInput = errors.New("no input text provided")
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	cmd := rootCmd()
+	cmd.SetArgs(normalizeArgs(os.Args[1:]))
+	if err := fang.Execute(ctx, cmd,
+		fang.WithVersion(version),
+		fang.WithCommit(commit),
+	); err != nil {
+		os.Exit(1)
 	}
 }
 
-func main() {
-	var (
-		source string
-		target string
-	)
+func rootCmd() *cobra.Command {
+	var cfg config
 
-	list := &cobra.Command{
-		Use:     "list",
-		Aliases: []string{"l"},
-		Short:   "List available languages",
-		Long:    "Show a list of all available languages that can be used as source or target for translation.",
-		Example: `  # Show all available languages
-  trans list
-
-  # The same, but using the command alias
-  trans l`,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			for _, lang := range trans.Langs {
-				cmd.Printf("%-8s %s\n", lang.Code, lang.Name)
-			}
-			return nil
-		},
-	}
-
-	cmd := &cobra.Command{
+	root := &cobra.Command{
 		Use:   "trans [text]",
 		Short: "Google Translate CLI",
 		Long:  "Translate input from stdin or from the last positional argument to the target language using Google Translate API.",
@@ -83,19 +77,61 @@ func main() {
 
   # Show all available languages
   trans list`,
-		RunE: translate(&target, &source),
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			tr := trans.New(cfg.target, &http.Client{Timeout: 10 * time.Second})
+			err := run(cmd.Context(), cfg, args, os.Stdin, isTerminal(os.Stdin), cmd.OutOrStdout(), tr)
+			if errors.Is(err, errNoInput) {
+				_ = cmd.Help()
+			}
+			return err
+		},
 	}
 
-	cmd.Flags().StringVarP(&source, "source", "s", "auto", "Source language")
-	cmd.Flags().StringVarP(&target, "target", "t", "ru", "Target language")
+	root.Flags().StringVarP(&cfg.source, "source", "s", "auto", "Source language")
+	root.Flags().StringVarP(&cfg.target, "target", "t", "ru", "Target language")
 
-	cmd.SetHelpCommand(&cobra.Command{Hidden: true})
-	cmd.AddCommand(list)
-	cmd.SetArgs(normalizeArgs(os.Args[1:]))
+	list := &cobra.Command{
+		Use:     "list",
+		Aliases: []string{"l"},
+		Short:   "List available languages",
+		Long:    "Show a list of all available languages that can be used as source or target for translation.",
+		Example: `  # Show all available languages
+  trans list
 
-	if err := fang.Execute(context.Background(), cmd, fang.WithoutVersion()); err != nil {
-		os.Exit(1)
+  # The same, but using the command alias
+  trans l`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			for _, lang := range trans.Langs {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%-8s %s\n", lang.Code, lang.Name); err != nil {
+					return fmt.Errorf("write output: %w", err)
+				}
+			}
+			return nil
+		},
 	}
+
+	root.AddCommand(list)
+	return root
+}
+
+func run(ctx context.Context, cfg config, args []string, stdin io.Reader, stdinIsTerminal bool, output io.Writer, tr translator) error {
+	text, err := readInput(args, stdin, stdinIsTerminal)
+	if err != nil {
+		return err
+	}
+
+	_, translations, err := tr.Translate(ctx, text, cfg.source)
+	if err != nil {
+		return fmt.Errorf("translate error: %w", err)
+	}
+
+	if _, err := fmt.Fprintln(output, strings.Join(translations, " ")); err != nil {
+		return fmt.Errorf("write output: %w", err)
+	}
+	return nil
 }
 
 func normalizeArgs(args []string) []string {
@@ -135,28 +171,31 @@ func normalizeArgs(args []string) []string {
 	return args
 }
 
-func readInput(args []string) (string, error) {
+func isTerminal(f *os.File) bool {
+	stat, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return stat.Mode()&os.ModeCharDevice != 0
+}
+
+func readInput(args []string, stdin io.Reader, stdinIsTerminal bool) (string, error) {
 	if len(args) > 0 {
 		return args[len(args)-1], nil
 	}
 
-	stat, err := os.Stdin.Stat()
-	if err != nil {
-		return "", fmt.Errorf("failed to stat stdin: %w", err)
-	}
-
 	// stdin is not a terminal => there is data from pipe/redirect
-	if (stat.Mode() & os.ModeCharDevice) == 0 {
-		bytes, err := io.ReadAll(os.Stdin)
+	if !stdinIsTerminal {
+		data, err := io.ReadAll(stdin)
 		if err != nil {
 			return "", fmt.Errorf("failed to read from stdin: %w", err)
 		}
-		text := strings.TrimSpace(string(bytes))
+		text := strings.TrimSpace(string(data))
 		if text == "" {
-			return "", fmt.Errorf("no input text provided: stdin is empty")
+			return "", fmt.Errorf("%w: stdin is empty", errNoInput)
 		}
 		return text, nil
 	}
 
-	return "", fmt.Errorf("no input text provided: pass [text] argument or pipe data to stdin")
+	return "", fmt.Errorf("%w: pass [text] argument or pipe data to stdin", errNoInput)
 }

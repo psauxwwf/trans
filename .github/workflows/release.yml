@@ -26,7 +26,7 @@ jobs:
           ref: ${{ github.event.inputs.branch || github.ref_name }}
 
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y binutils tar gzip
+        run: sudo apt-get update && sudo apt-get install -y binutils
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -36,21 +36,13 @@ jobs:
       - name: Set up Task
         uses: arduino/setup-task@v2
 
-      - name: Build project
-        run: task build
+      - name: Test project
+        run: task test
 
-      - name: Pack release artifacts
-        run: |
-          tar -czf "./bin/${{ github.event.repository.name }}_linux_amd64.tar.gz" -C ./bin trans
+      - name: Set release tag
+        run: echo "RELEASE_TAG=v$(date +%m.%d.%H)" >> "$GITHUB_ENV"
 
-      - name: Set tag name
-        run: echo "GITHUB_RELEASE_TAG=v$(date +%m.%d.%H)" >> "$GITHUB_ENV"
-
-      - name: Create GitHub release and upload assets
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ env.GITHUB_RELEASE_TAG }}
-          draft: false
-          prerelease: false
-          files: |
-            ./bin/${{ github.event.repository.name }}_linux_amd64.tar.gz
+      - name: Release project
+        run: task release VERSION="$RELEASE_TAG"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

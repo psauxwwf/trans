@@ -1,2 +1,6 @@
-.aider*
-bin
+/.aider*
+/bin/
+/certs/
+/data/
+/.env
+*.tar.gz
